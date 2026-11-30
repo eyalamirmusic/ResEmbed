@@ -13,4 +13,9 @@ std::mutex& getMutex()
     static auto mutex = std::mutex();
     return mutex;
 }
+
+const char* categoryOf(const RawEntry& entry)
+{
+    return entry.category != nullptr ? entry.category : defaultCategory;
+}
 }

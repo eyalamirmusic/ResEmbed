@@ -284,14 +284,83 @@ std::string generateBucketDataC(const std::string& namespaceName,
     return out.str();
 }
 
+// The registry and registrar sources include only <ResEmbed/Registration.h>,
+// which pulls in no standard library header, and declare the getter
+// themselves instead of including <NS>.h, so every std container is touched
+// only inside the ResEmbed library.
+std::string rawEntriesPrologue(const std::string& namespaceName)
+{
+    auto out = std::ostringstream();
+
+    out << "#include <ResEmbed/Registration.h>\n\n";
+    out << "namespace " << namespaceName << "\n";
+    out << "{\n";
+    out << "ResEmbed::RawEntries getRawResourceEntries();\n";
+    out << "}\n";
+
+    return out.str();
+}
+
+struct RawEntrySource
+{
+    std::string data;
+    std::string size;
+    std::string name;
+};
+
+// The table is a function-local static: its initializers read pointers from
+// other TUs, so it is initialized dynamically, and at namespace scope that
+// would race the registrar's own static initializer.
+std::string rawEntriesGetter(const std::string& namespaceName,
+                             const std::string& category,
+                             const std::vector<RawEntrySource>& entries)
+{
+    auto out = std::ostringstream();
+
+    out << "\nnamespace " << namespaceName << "\n";
+    out << "{\n";
+    out << "ResEmbed::RawEntries getRawResourceEntries()\n";
+    out << "{\n";
+
+    if (entries.empty())
+    {
+        out << "    return {};\n";
+    }
+    else
+    {
+        out << "    static const ResEmbed::RawEntry entries[] = {\n";
+
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            auto& entry = entries[i];
+            out << "        {" << entry.data << ", " << entry.size << ", \""
+                << entry.name << "\", \"" << category << "\"}";
+
+            if (i + 1 < entries.size())
+                out << ",";
+
+            out << "\n";
+        }
+
+        out << "    };\n\n";
+        out << "    return {entries, " << entries.size() << "};\n";
+    }
+
+    out << "}\n";
+    out << "}\n";
+
+    return out.str();
+}
+
 std::string generateEntriesCpp(const std::string& namespaceName,
                                const std::string& category,
                                const std::string& baseDir,
                                const std::vector<std::string>& inputFiles)
 {
     auto out = std::ostringstream();
+    auto entries = std::vector<RawEntrySource>();
 
-    out << "#include \"" << namespaceName << ".h\"\n\n";
+    out << rawEntriesPrologue(namespaceName) << "\n";
 
     out << "extern \"C\"\n{\n";
     for (size_t i = 0; i < inputFiles.size(); ++i)
@@ -299,37 +368,20 @@ std::string generateEntriesCpp(const std::string& namespaceName,
         auto varPrefix = namespaceName + "_" + std::to_string(i);
         out << "extern const unsigned char* const " << varPrefix << "_data;\n";
         out << "extern const unsigned long " << varPrefix << "_size;\n";
+
+        entries.push_back({varPrefix + "_data",
+                           varPrefix + "_size",
+                           resourceKey(inputFiles[i], baseDir)});
     }
     out << "}\n";
 
-    out << "\nnamespace " << namespaceName << "\n";
-    out << "{\n";
-    out << "const ResEmbed::Entries& getResourceEntries()\n";
-    out << "{\n";
-    out << "    static const ResEmbed::Entries entries = {\n";
-
-    for (size_t i = 0; i < inputFiles.size(); ++i)
-    {
-        auto varPrefix = namespaceName + "_" + std::to_string(i);
-        auto resourceName = resourceKey(inputFiles[i], baseDir);
-        out << "        {" << varPrefix << "_data, " << varPrefix << "_size, \""
-            << resourceName << "\", \""
-            << category << "\"}";
-
-        if (i + 1 < inputFiles.size())
-            out << ",";
-
-        out << "\n";
-    }
-
-    out << "    };\n\n";
-    out << "    return entries;\n";
-    out << "}\n";
-    out << "}\n";
+    out << rawEntriesGetter(namespaceName, category, entries);
 
     return out.str();
 }
 
+// What consumers include for programmatic access: the full lookup API, plus
+// the historical getResourceEntries(), now inline over the STL-free getter.
 std::string generateInitHeader(const std::string& namespaceName)
 {
     auto out = std::ostringstream();
@@ -339,7 +391,13 @@ std::string generateInitHeader(const std::string& namespaceName)
     out << "#include <ResEmbed/Entries.h>\n\n";
     out << "namespace " << namespaceName << "\n";
     out << "{\n";
-    out << "const ResEmbed::Entries& getResourceEntries();\n";
+    out << "ResEmbed::RawEntries getRawResourceEntries();\n\n";
+    out << "inline const ResEmbed::Entries& getResourceEntries()\n";
+    out << "{\n";
+    out << "    static const auto entries =\n";
+    out << "        ResEmbed::toEntries(getRawResourceEntries());\n";
+    out << "    return entries;\n";
+    out << "}\n";
     out << "}\n";
 
     return out.str();
@@ -355,20 +413,19 @@ std::string generateRegisterCpp(const std::string& namespaceName)
 {
     auto out = std::ostringstream();
 
-    out << "#include \"" << namespaceName << ".h\"\n\n";
+    out << rawEntriesPrologue(namespaceName) << "\n";
     out << "namespace\n";
     out << "{\n";
-    out << "const ResEmbed::Initializer "
-        << namespaceName << "_resourceInitializer "
-        << "{" << namespaceName << "::getResourceEntries()};\n";
+    out << "const ResEmbed::Registrar " << namespaceName << "_resourceRegistrar {"
+        << namespaceName << "::getRawResourceEntries()};\n";
     out << "}\n";
 
     return out.str();
 }
 
 // Combined data file: every input's bytes inlined as anonymous-namespace
-// packed-word arrays (see DataOptions), followed by the Entries-returning
-// function — a single TU for the whole res_embed_add call. Used as the
+// packed-word arrays (see DataOptions), followed by the raw-entries getter —
+// a single TU for the whole res_embed_add call. Used as the
 // fallback when the C-bucket layout (see --split-count) isn't available:
 // namely C++-only consumers, where a single C++ TU is all we can compile.
 std::string generateCombinedDataCpp(const std::string& namespaceName,
@@ -378,43 +435,27 @@ std::string generateCombinedDataCpp(const std::string& namespaceName,
                                     const DataOptions& options)
 {
     auto out = std::ostringstream();
-    auto sizes = std::vector<size_t>();
+    auto entries = std::vector<RawEntrySource>();
 
-    out << "#include \"" << namespaceName << ".h\"\n\n";
+    out << rawEntriesPrologue(namespaceName) << "\n";
     out << "namespace\n{\n";
 
     for (size_t i = 0; i < inputFiles.size(); ++i)
     {
         auto data = readDataFrom(inputFiles[i]);
-        sizes.push_back(data.size());
+        auto storage = "storage_" + std::to_string(i);
 
-        out << "const unsigned long long storage_" << i << "[] = {\n";
+        out << "const unsigned long long " << storage << "[] = {\n";
         out << packedInitializer(data, options.bigEndian);
         out << "};\n\n";
+
+        entries.push_back({"reinterpret_cast<const unsigned char*>(" + storage + ")",
+                           std::to_string(data.size()),
+                           resourceKey(inputFiles[i], baseDir)});
     }
 
-    out << "}\n\n";
-    out << "namespace " << namespaceName << "\n{\n";
-    out << "const ResEmbed::Entries& getResourceEntries()\n{\n";
-    out << "    static const ResEmbed::Entries entries = {\n";
-
-    for (size_t i = 0; i < inputFiles.size(); ++i)
-    {
-        auto resourceName = resourceKey(inputFiles[i], baseDir);
-        out << "        {reinterpret_cast<const unsigned char*>(storage_" << i
-            << "), " << sizes[i] << ", \"" << resourceName << "\", \""
-            << category << "\"}";
-
-        if (i + 1 < inputFiles.size())
-            out << ",";
-
-        out << "\n";
-    }
-
-    out << "    };\n\n";
-    out << "    return entries;\n";
     out << "}\n";
-    out << "}\n";
+    out << rawEntriesGetter(namespaceName, category, entries);
 
     return out.str();
 }
@@ -651,7 +692,7 @@ void runGenerate(int argc, char* argv[])
     if (args.splitCount > 0)
     {
         // Split mode: the data goes into plain-C .c files, and --output-cpp
-        // holds only the small Entries registry that references each
+        // holds only the small raw-entries registry that references each
         // resource via extern "C". C is what makes #embed available (with
         // --use-embed the compiler reads the resource files directly); in
         // the packed fallback the C front end still digests big
