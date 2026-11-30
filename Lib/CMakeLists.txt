@@ -5,6 +5,8 @@ target_sources(ResEmbed PRIVATE
         ResEmbed/Entries.h
         ResEmbed/InternalStorage.cpp
         ResEmbed/InternalStorage.h
+        ResEmbed/Registration.cpp
+        ResEmbed/Registration.h
         ResEmbed/ResEmbed.cpp
         ResEmbed/ResEmbed.h
         )

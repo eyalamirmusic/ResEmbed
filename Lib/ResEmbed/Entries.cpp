@@ -9,6 +9,17 @@ Entry::Entry(const unsigned char* dataToUse,
              const char* categoryToUse)
     : data(dataToUse, sizeToUse), name(nameToUse), category(categoryToUse) {}
 
+Entries toEntries(RawEntries entries)
+{
+    auto result = Entries();
+    result.reserve(entries.count);
+
+    for (auto& entry: std::span(entries.entries, entries.count))
+        result.emplace_back(
+            entry.data, entry.size, entry.name, Detail::categoryOf(entry));
+
+    return result;
+}
 
 void registerEntries(const Entries& entries)
 {

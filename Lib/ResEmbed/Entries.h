@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include "Registration.h"
 #include <vector>
 
 namespace ResEmbed
@@ -20,6 +21,8 @@ struct Entry
 };
 
 using Entries = std::vector<Entry>;
+
+Entries toEntries(RawEntries entries);
 
 void registerEntries(const Entries& entries);
 

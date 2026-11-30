@@ -169,10 +169,12 @@ Whenever the upstream rule touches `MY_STAMP`, the generator re-scans the direct
 
 A single `res_embed_add(<target> NAMESPACE <NS> ...)` call emits these files under the target's binary directory in `<target>-<NS>-Generated/`:
 
-- `<NS>.cpp` — in the split layout, just `getResourceEntries()` referencing the data arrays via `extern`; in the combined (C++-only) fallback, the byte arrays as well.
+- `<NS>.cpp` — in the split layout, just `getRawResourceEntries()`, a table of `ResEmbed::RawEntry` referencing the data arrays via `extern`; in the combined (C++-only) fallback, the byte arrays as well.
 - `<NS>_<i>.c` — split layout: the data translation units, each defining `<NS>_<i>_data` (a `const unsigned char*`) and `<NS>_<i>_size` per resource (see [Translation-unit layout](#translation-unit-layout-and-unity-builds) and [Data encoding](#data-encoding-and-embed)).
-- `<NS>.h` — declares `getResourceEntries()` for programmatic access.
-- `<NS>_Register.cpp` — anonymous-namespace static initializer that registers the entries into the runtime map.
+- `<NS>.h` — declares `getRawResourceEntries()` and an inline `getResourceEntries()` for programmatic access, and includes `<ResEmbed/ResEmbed.h>`.
+- `<NS>_Register.cpp` — anonymous-namespace static initializer (a `ResEmbed::Registrar`) that registers the entries into the runtime map.
+
+`<NS>.cpp` and `<NS>_Register.cpp` include only `<ResEmbed/Registration.h>`, which includes no standard library header: every std container is touched inside the ResEmbed library alone, so these per-target translation units compile in a few milliseconds.
 
 Alongside them the generator writes `<NS>.d`, a Make-format depfile listing every file consumed by the last run. Ninja reads this via the custom command's `DEPFILE` clause and re-runs the embed step whenever one of those files changes — without involving CMake at all. The depfile is what makes content edits cheap: only the bytes that actually changed flow through the rebuild.
 
